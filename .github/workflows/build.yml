@@ -1,1 +1,55 @@
+name: build-s15e
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: SDK packages
+        env:
+          ANDROID_HOME: /usr/local/lib/android/sdk
+          ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+        run: |
+          SDK="$ANDROID_HOME"
+          SM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          [ -x "$SM" ] || SM="$(command -v sdkmanager)"
+          echo "sdkmanager: $SM"
+          yes | "$SM" --sdk_root="$SDK" --licenses > /dev/null 2>&1 || true
+          "$SM" --sdk_root="$SDK" "platforms;android-37" "build-tools;37.0.0" "cmake;3.22.1" "ndk;27.2.12479018" \
+            || { echo "android-37 unavailable, falling back to 36";
+                 "$SM" --sdk_root="$SDK" "platforms;android-36" "build-tools;36.0.0" "cmake;3.22.1" "ndk;27.2.12479018";
+                 echo "SDK_FALLBACK=1" >> "$GITHUB_ENV"; }
+
+      - name: Fetch DirtyFrag upstream
+        run: git clone --depth 1 https://github.com/mitschud/DirtyFrag.git src
+
+      - name: Patch
+        run: python3 patch_build.py
+
+      - name: Generate signing keystore
+        run: |
+          cd src/app
+          keytool -genkeypair -v -keystore keystore.jks \
+            -storepass dirtyfrag -keypass dirtyfrag -alias dirtyfrag \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=dirtyfrag, OU=df, O=df, L=CN, ST=CN, C=CN" 2>&1 | tail -3
+          ls -l keystore.jks
+
+      - name: Build debug APK
+        run: cd src && chmod +x gradlew && ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dirtyfrag-s15e-apk
+          path: src/app/build/outputs/apk/debug/*.apk
 
